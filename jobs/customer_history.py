@@ -21,8 +21,8 @@ def require(condition, message):
 
 def parse_effective_time(column):
     """Read both timestamp formats in the source contract and normalize to UTC."""
-    # This revision handels only the timezone free UTC representation.
-    return F.to_timestamp(column, "yyyy-MM-dd HH:mm:ss")
+    # Handle both the timezone-free UTC format and the ISO 8601 format with a timezone offset.
+    return F.to_timestamp(column, "yyyy-MM-dd HH:mm:ss") | F.to_timestamp(column, "yyyy-MM-dd'T'HH:mm:ssZ")
 
 
 def main():
@@ -65,10 +65,10 @@ def main():
     schema = StructType([StructField(name, StringType(), True) for name in columns])
     incoming = (
         spark.read.option("header", True)
-        .option("enforceSchema", False)
-        .option("mode", "FAILFAST")
-        .schema(schema)
-        .csv(f"s3://{args['bucket']}/{args['input_key']}")
+       .option("enforceSchema", False)
+       .option("mode", "FAILFAST")
+       .schema(schema)
+       .csv(f"s3://{args['bucket']}/{args['input_key']}")
     )
     incoming = incoming.select(*[F.trim(F.col(name)).alias(name) for name in columns])
     require(not incoming.rdd.isEmpty(), "SOURCE_DATA_ERROR: customer file is empty")
@@ -110,7 +110,7 @@ def main():
     )
     require(
         not incoming.filter(
-            F.to_date("effective_time") != F.lit(args["batch_date"])
+            F.to_date("effective_time")!= F.lit(args["batch_date"])
         ).take(1),
         "SOURCE_DATA_ERROR: effective_at UTC date must equal batch_date",
     )
@@ -141,7 +141,7 @@ def main():
         (F.col("s.effective_time") < F.col("t.valid_from"))
         | (
             (F.col("s.effective_time") == F.col("t.valid_from"))
-            & (F.col("s.attribute_hash") != F.col("t.attribute_hash"))
+            & (F.col("s.attribute_hash")!= F.col("t.attribute_hash"))
         )
     )
     require(
@@ -153,7 +153,7 @@ def main():
     # table state. Run one workflow at a time, as described in the execution guide.
     changed = joined.filter(
         F.col("t.customer_id").isNull()
-        | (F.col("s.attribute_hash") != F.col("t.attribute_hash"))
+        | (F.col("s.attribute_hash")!= F.col("t.attribute_hash"))
     ).select("s.*", F.col("t.customer_id").alias("existing_customer"))
     changed = changed.cache()
     changed_count = changed.count()
